@@ -8,7 +8,7 @@ homepage = "https://github.com/kgullion/reefer"
 repository = "https://github.com/kgullion/reefer"
 readme = "README.md"
 keywords = ["clifford", "geometry", "geometric", "algebra"]
-categories = ["science::mathematics", "science::physics"]
+categories = ["mathematics", "science::robotics", "science::geo", "simulation"]
 
 [lib]
 proc-macro = true
