@@ -1,127 +1,155 @@
-#[reefer::algebraic]
-/// Create a timespace Algebra with 1,3 metric.
-mod sta {
-    use std::ops::{Add, BitAnd, BitOr, BitXor, Rem};
+// Direct port of example_timespace_lorentz.html using Reefer's spacetime algebra.
 
-    type Field = f32;
+// Speed of light in kilometres per second (matching the ganja.js example units)
+const LIGHT_SPEED_KM_PER_S: f64 = 299_792.458;
 
-    trait Pow {
-        fn pow(self, n: Self) -> Self;
-    }
-    impl Pow for Field {
-        fn pow(self, n: Self) -> Self {
-            self.powf(n)
+#[allow(unused_macros)]
+#[reefer::algebra(f64, 1, 3)]
+mod spacetime {
+    // Create a timespace Algebra with 1,3 metric.
+    basis!(t = P0); // time-like
+    basis!(e1 = N0); // x
+    basis!(e2 = N1); // y
+    basis!(e3 = N2); // z
+
+    #[derive(Debug, Clone, Copy)]
+    shape!(Scalar { 1 });
+    #[derive(Debug, Clone, Copy)]
+    shape!(Event { t, e1, e2, e3 });
+
+    // Convenience helpers to mirror the JS example
+    impl Event {
+        pub fn new(t: f64, e1: f64, e2: f64, e3: f64) -> Self {
+            Self { t, e1, e2, e3 }
         }
-    }
 
-    square!(e1, 1);
-    square!(e2, -1);
-    square!(e3, -1);
-    square!(e4, -1);
-
-    shape!(Time, Mv<e1>);
-    shape!(Position, Mv<e2, e3, e4>);
-    #[derive(Debug)]
-    shape!(Event, Mv<e1, e2, e3, e4>);
-    #[derive(Clone)]
-    shape!(Frame, Mv<e12, e13, e14>);
-    #[derive(Clone)]
-    shape!(Motor, Mv<scalar, e12, e13, e14>);
-
-    #[reify(Position as P)]
-    #[reify(Time as T)]
-    impl Add<P> for T {
-        type Output = impl Event;
-        fn add(self, rhs: P) -> Self::Output {
-            self + rhs
+        pub fn components(&self) -> (f64, f64, f64, f64) {
+            (self.t, self.e1, self.e2, self.e3)
         }
-    }
 
-    #[reify(Event as E)]
-    #[reify(Motor as F)]
-    impl Rem<F> for E {
-        type Output = impl Event;
-        fn rem(self, rhs: F) -> Self::Output {
-            rhs.sandwich(self).simplify()
-        }
-    }
-
-    pub trait Exp {
-        type Output;
-        fn exp(self) -> Self::Output;
-    }
-    #[reify(Frame as F)]
-    impl Exp for F {
-        type Output = impl Motor;
-        /// todo: this is incorrect and only here as a placeholder example.
-        /// can use `exp` once it is reifiable, but will need to sort out
-        /// runtime range reduction w/ comptime taylor series expansion.
-        fn exp(self) -> Self::Output {
-            mv![scalar: 1.0] + self
+        #[allow(dead_code)]
+        pub fn time(&self) -> f64 {
+            self.t
         }
     }
 }
 
-use libm::{atanhf, fabsf};
-use reefer::mv;
+impl core::fmt::Display for spacetime::Event {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let (t, x, y, z) = self.components();
+        write!(
+            f,
+            "Event {{ t: {:.9} μs, x: {:.9} km, y: {:.9} km, z: {:.9} km }}",
+            t * 1.0e6,
+            x * LIGHT_SPEED_KM_PER_S,
+            y * LIGHT_SPEED_KM_PER_S,
+            z * LIGHT_SPEED_KM_PER_S,
+        )
+    }
+}
+
+fn micros(x: f64) -> f64 {
+    // The spacetime unit we use is lightseconds (for both time and space)
+    x * 1.0e-6 // microseconds to lightseconds
+}
+
+fn km(x: f64) -> f64 {
+    // kilometres to lightseconds for each axis
+    x / LIGHT_SPEED_KM_PER_S
+}
+
+fn lorentz_gamma(beta: f64) -> f64 {
+    1.0 / (1.0 - beta * beta).sqrt()
+}
+
+fn analytic_boost(event: &spacetime::Event, beta: f64) -> spacetime::Event {
+    let gamma = lorentz_gamma(beta);
+    let (t, x, y, z) = event.components();
+    let t_prime = gamma * (t - beta * x);
+    let x_prime = gamma * (x - beta * t);
+    spacetime::Event::new(t_prime, x_prime, y, z)
+}
+
+fn interval_squared(event: &spacetime::Event) -> f64 {
+    let (t, x, y, z) = event.components();
+    t * t - x * x - y * y - z * z
+}
+
+fn assert_event_close(
+    actual: &spacetime::Event,
+    expected: &spacetime::Event,
+    label: &str,
+    tolerance: f64,
+) {
+    let (at, ax, ay, az) = actual.components();
+    let (et, ex, ey, ez) = expected.components();
+    assert!(
+        (at - et).abs() <= tolerance,
+        "time mismatch for {label}: expected {et}, got {at}"
+    );
+    assert!(
+        (ax - ex).abs() <= tolerance,
+        "x mismatch for {label}: expected {ex}, got {ax}"
+    );
+    assert!(
+        (ay - ey).abs() <= tolerance,
+        "y mismatch for {label}: expected {ey}, got {ay}"
+    );
+    assert!(
+        (az - ez).abs() <= tolerance,
+        "z mismatch for {label}: expected {ez}, got {az}"
+    );
+}
 
 #[test]
-/// from https://enkimute.github.io/ganja.js/examples/coffeeshop.html#timespace_lorentz
-fn test_lorentz() {
-    use sta::*;
-    println!(
-        "We implement the example from https://enkimute.github.io/ganja.js/examples/coffeeshop.html#timespace_lorentz in a coordinate free way.
+fn test_lorentz_transform() {
+    // Define two events in the earth's reference frame.
+    let strike_tree = spacetime::Event::new(micros(10.0), km(0.0), 0.0, 0.0);
+    let strike_pole = spacetime::Event::new(micros(10.0), km(20.0), 0.0, 0.0);
+    let reference_event = spacetime::Event::new(1.0, 1.0, 0.0, 0.0);
 
-In the earth's reference frame, a tree is at the origin and a pole is at x=20km
-Lightning strikes both the tree and the pole at t=10microseconds. The lightning
-strikes are observed by a rocket traveling in the positive x direction at 0.5c
+    // Calculate the Lorentz transform to go to the rocket's frame via a rotor.
+    let rocket_speed: f64 = 0.5; // Half the speed of light.
+    let phi = rocket_speed.atanh();
+    let a = -0.5 * phi;
 
-1. what time does the lightning strikes take place for the rocket.
-2. are they still simultanious ?"
+    // have to explicitly pass everything into the expr! macro closure as a geometric object for now
+    // TODO: still need to figure out what's allowed with the hygiene rules, tricky
+    let boost_expr =
+        spacetime::expr!(|ev: spacetime::Event, a: spacetime::Scalar| (a * e1t).exp().sandwich(ev));
+    let boost = |ev: spacetime::Event| boost_expr(ev, spacetime::Scalar { _1: a });
+
+    // Transform the events to the rocket's frame.
+    let strike_tree_r = boost(strike_tree);
+    let strike_pole_r = boost(strike_pole);
+    let reference_event_r = boost(reference_event);
+
+    // Analytic expectations using the standard Lorentz transform.
+    let expected_tree = analytic_boost(&strike_tree, rocket_speed);
+    let expected_pole = analytic_boost(&strike_pole, rocket_speed);
+    let expected_reference = analytic_boost(&reference_event, rocket_speed);
+
+    let tol = 1.0e-12;
+    assert_event_close(&strike_tree_r, &expected_tree, "strike_tree", tol);
+    assert_event_close(&strike_pole_r, &expected_pole, "strike_pole", tol);
+    assert_event_close(
+        &reference_event_r,
+        &expected_reference,
+        "reference_event",
+        tol,
     );
-    // The spacetime unit we use is lightseconds (for both time and space)
-    let micros = |t: f32| mv![e1: t * 0.000001];
-    let km =
-        |x: f32, y: f32, z: f32| mv![e2: x / 299792.458, e3: y / 299792.458, e4: z / 299792.458];
-    // Define two events in our own reference frame. (the earth's)
-    let strike_tree = micros(10.0) + km(0.0, 0.0, 0.0);
-    let strike_pole = micros(10.0) + km(20.0, 0.0, 0.0);
 
-    // Calculate the lorentz transform to go to the rockets frame.
-    let rocket_speed = 0.5; // Half the speed of light.
-    let rocket_frame = mv![e12: 0.5 * atanhf(rocket_speed), e13: 0.0, e14: 0.0].exp();
-
-    // Transform the events to the rockets frame.
-    let strike_tree_r = strike_tree % rocket_frame.clone();
-    let strike_pole_r = strike_pole % rocket_frame;
-
-    // Output our results.
-    println!("----");
-    println!(
-        "rocket sees lightning strike the tree at time = {} ms",
-        strike_tree_r.e1 * 1000000.0
-    );
-    println!(
-        "rocket sees lightning strike the pole at time = {} ms",
-        strike_pole_r.e1 * 1000000.0
-    );
-    if fabsf(strike_tree_r.e1 - strike_pole_r.e1) < 0.0000000001 {
-        println!("Hey that's at the same time !")
-    } else {
-        println!("Wow! That's not at the same time!")
+    // Spacetime interval should remain invariant under the boost.
+    for (label, original, boosted) in [
+        ("strike_tree", strike_tree, strike_tree_r),
+        ("strike_pole", strike_pole, strike_pole_r),
+        ("reference_event", reference_event, reference_event_r),
+    ] {
+        let original_interval = interval_squared(&original);
+        let boosted_interval = interval_squared(&boosted);
+        assert!(
+            (original_interval - boosted_interval).abs() <= tol,
+            "Minkowski interval mismatch for {label}: expected {original_interval}, got {boosted_interval}"
+        );
     }
-    println!("----");
-    println!("Lets also do https://www.khanacademy.org/science/physics/special-relativity/lorentz-transformation/v/evaluating-a-lorentz-transformation
-what does the timespace event at (1,1) to a static observer look like for an observer
-going at 0.5c ?
-");
-    let event = mv![e1: 1.0, e2: 1.0, e3: 0.0, e4: 0.0];
-    let frame = mv![e12: 0.5*atanhf(0.5), e13: 0.0, e14: 0.0].exp();
-    let event_in_frame = event % frame;
-
-    println!("event time as seen at 0.5c = {}", event_in_frame.e1);
-    println!("event position as seen at 0.5c = {}", event_in_frame.e2);
-    println!(
-        "\nnote: our answers are currently incorrect because of a naive and incorrect implementation of exp (todo: fix)"
-    );
 }

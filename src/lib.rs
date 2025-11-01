@@ -1,78 +1,64 @@
+#![doc = include_str!("../docs/2-overview.md")]
+#![doc = ""]
+#![doc = include_str!("../docs/1-quickstart.md")]
+#![doc = ""]
+#![doc = include_str!("../docs/3-using-the-macros.md")]
+#![doc = ""]
+#![doc = include_str!("../docs/4-expressions-and-operators.md")]
+#![doc = ""]
+#![doc = include_str!("../docs/5-optimization-pipeline.md")]
+#![doc = ""]
+#![doc = include_str!("../docs/6-backends-and-features.md")]
+#![doc = ""]
+#![doc = include_str!("../docs/7-troubleshooting.md")]
+
 use proc_macro::TokenStream;
-use quote::ToTokens;
-use syn::{parse_macro_input, punctuated::Punctuated};
 
-mod build;
-mod cas;
-mod geometry;
-mod sort;
-mod traits;
+mod basis_grammar;
+mod builder;
+mod clifford;
+mod optimizer;
+mod spec;
+mod symbol_field;
 
-/// helper for building syn::Error errors
-macro_rules! err {
-    ($expr:expr, $msg:expr) => {{
-        #[allow(unused_imports)]
-        use syn::spanned::Spanned;
-        syn::Error::new(($expr).span(), $msg)
-    }};
-    ($msg:expr) => {
-        syn::Error::new(proc_macro2::Span::call_site(), $msg)
-    };
-}
-pub(crate) use err;
+#[cfg(feature = "bits_u128")]
+pub(crate) type BladeBits = u128;
+#[cfg(feature = "bits_u64")]
+pub(crate) type BladeBits = u64;
+#[cfg(feature = "bits_u32")]
+pub(crate) type BladeBits = u32;
+#[cfg(feature = "bits_u16")]
+pub(crate) type BladeBits = u16;
+#[cfg(feature = "bits_u8")]
+pub(crate) type BladeBits = u8;
+#[cfg(not(any(
+    feature = "bits_u8",
+    feature = "bits_u16",
+    feature = "bits_u32",
+    feature = "bits_u64",
+    feature = "bits_u128",
+)))]
+pub(crate) type BladeBits = u32;
 
-/// macro for naming shape types
-///     Mv!(e0, e1, e2) -> Mv_e0_e1_e2
-#[proc_macro]
-#[allow(non_snake_case)]
-pub fn Mv(input: TokenStream) -> TokenStream {
-    match build::mv_ty_path(parse_macro_input!(input)) {
-        Ok(path) => path.to_token_stream().into(),
-        Err(e) => e.to_compile_error().to_token_stream().into(),
-    }
-}
+/// Unsigned integer type used when describing frame indices in the generated algebra.
+pub(crate) type FrameType = BladeBits;
 
-/// builds an instance of a specific multivector. Note that because the struct type name is dependant on
-/// the order and orientation of the blades, they must match a predefined shape.
-///     mv![e0: 3, e1: 1, e2: 2] -> Mv_e0_e1_e2{e0: 3, e1: 1, e2: 2}
-#[proc_macro]
-pub fn mv(input: TokenStream) -> TokenStream {
-    match build::mv(parse_macro_input!(input with Punctuated::parse_separated_nonempty)) {
-        Ok(struct_) => struct_.to_token_stream().into(),
-        Err(e) => e.to_compile_error().to_token_stream().into(),
-    }
-}
-
-/// specifies module as a geometric algebra
+/// Attribute macro that expands a module definition into a full Clifford algebra implementation.
+///
+/// The macro expects an attribute payload describing the scalar type along with the signature
+/// of the algebra, and it transforms the annotated module accordingly.
 #[proc_macro_attribute]
-pub fn algebraic(attrs: TokenStream, input: TokenStream) -> TokenStream {
-    match build::algebraic(parse_macro_input!(attrs), parse_macro_input!(input)) {
-        Ok(mod_) => {
-            // println!(
-            //     "{}",
-            //     prettyplease::unparse(&syn::File {
-            //         shebang: None,
-            //         attrs: vec![],
-            //         items: vec![syn::Item::Mod(mod_.clone())],
-            //     })
-            // );
-            mod_.to_token_stream().into()
-        }
-        Err(e) => e.to_compile_error().into(),
-    }
+pub fn algebra(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let build = builder::do_algebra_macro(attr.into(), item.into());
+    build.unwrap_or_else(|err| err.to_compile_error()).into()
 }
 
-/// declare the value for the square of an axis
+/// Proc-macro helper that builds optimized Clifford algebra expressions at compile time.
+///
+/// The macro accepts an algebra specification followed by a closure describing the computation
+/// to perform and returns a token stream implementing that computation.
 #[proc_macro]
-pub fn square(_: TokenStream) -> TokenStream {
-    err!("square! used outside of reefer module")
-        .into_compile_error()
-        .into()
-}
-/// declare a shape family
-#[proc_macro]
-pub fn shape(_: TokenStream) -> TokenStream {
-    err!("shape! used outside of reefer module")
-        .into_compile_error()
-        .into()
+pub fn build_expr(item: TokenStream) -> TokenStream {
+    let build = builder::do_build_expr_macro(item.into());
+    build.unwrap_or_else(|err| err.to_compile_error()).into()
 }

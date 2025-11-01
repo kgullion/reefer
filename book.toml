@@ -1,0 +1,5 @@
+[book]
+title = "Reefer: Geometric Algebra for Rust"
+authors = ["Kyle Gullion"]
+language = "en"
+src = "docs"
